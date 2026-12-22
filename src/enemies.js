@@ -24,12 +24,16 @@ function ground(e, sp, acc = .1) { // walk, turning at ledges and walls
   if (e.onGround) { const fx = Math.floor((e.face > 0 ? e.x + e.w + 1 : e.x - 1) / TS), b = tileAt(fx, Math.floor((e.y + e.h + 2) / TS)); if (!isSolid(b) && b !== '=') { e.face *= -1; e.vx = 0; return true; } } return false;
 }
 const near60 = e => e.x > cam.x - 90 && e.x < cam.x + VW + 90 && e.y > cam.y - 90 && e.y < cam.y + VH + 90;
+// The ship and every boombox are safe ground: bugs lose interest and wander off, until you open fire.
+function safeSpot(x, y) { if (boss || G.escape || P.hot > 0) return null; if (Math.abs(x - shipPos.x - 24) < 150 && Math.abs(y - shipPos.y) < 90) return { x: shipPos.x + 24, y: shipPos.y - 8, r: 170 }; for (const b of boxes) if (Math.abs(x - b.x) < 60 && Math.abs(y - b.y + 8) < 52) return { x: b.x, y: b.y - 8, r: 92 }; return null; }
 function stepEnemies() {
-  const px = P.x + 5, py = P.y + 7; intensity *= .985;
+  let px = P.x + 5, py = P.y + 7; intensity *= .985; if (P.hot > 0) P.hot--; const safe = safeSpot(px, py);
+  if (safe) { px = py = -1e5; for (const s of shots) if (s.hostile && Math.abs(s.x - safe.x) < 84 && Math.abs(s.y - safe.y) < 70) { s.life = 0; sparks(s.x, s.y, 5, COLS.cyan); } }
   for (const e of enemies) {
     if (e.dead) { if (e.minion || G.escape) continue; if (--e.respawn <= 0 && (Math.abs(e.hx - cam.x - VW / 2) > VW * .75 || Math.abs(e.hy - cam.y - VH / 2) > VH * .8)) Object.assign(e, makeEnemy(e.type, e.sx, e.sy)); continue; }
     if (!near60(e)) continue;
     e.t++; if (e.flash > 0) e.flash--; if (e.hitCd > 0) e.hitCd--; e.sq *= .86; const cx = e.x + e.w / 2, cy = e.y + e.h / 2, dx = px - cx, dy = py - cy, dist = Math.hypot(dx, dy), sees = dist < 150 && Math.abs(dy) < 110; if (sees) { intensity = Math.min(1, intensity + .02); if (!e.alert) { e.alert = 1; } }
+    if (safe && Math.abs(cx - safe.x) < safe.r && Math.abs(cy - safe.y) < 80) { const out = Math.sign(cx - safe.x) || 1; if ('fwu'.includes(e.type)) { e.vx += out * .1; e.vy -= .03; } else if (!e.D.still && e.t % 40 === 0) e.face = out; }
     switch (e.type) {
       case 'c': { const hot = Math.abs(dy) < 20 && Math.abs(dx) < 110; if (hot && e.onGround && e.t % 20 === 0) { const nf = Math.sign(dx) || 1; const fx = Math.floor((nf > 0 ? e.x + e.w + 1 : e.x - 1) / TS); if (isSolid(tileAt(fx, Math.floor((e.y + e.h + 2) / TS)))) e.face = nf; } ground(e, hot ? .95 : .45); e.ph = (e.ph || 0) + Math.abs(e.vx) * .32; break; }
       case 'f': {
@@ -53,7 +57,7 @@ function stepEnemies() {
     }
     if (e.st === 'gone') continue;
     if (P.inDash && G.shop.wings && !e.D.still && overlap(e, { x: P.x - 4, y: P.y - 3, w: 18, h: 20 }) && !(e.hitCd > 0)) { e.hitCd = 20; hitEnemy(e, 4, P.dashDir, 0, true); }
-    if (!P.inDash && P.inv <= 0 && overlap(e, P) && !(e.type === 'k' && e.st !== 'fall')) hurt(e.D.dmg, cx);
+    if (!safe && !P.inDash && P.inv <= 0 && overlap(e, P) && !(e.type === 'k' && e.st !== 'fall')) hurt(e.D.dmg, cx);
   }
 }
 function hitEnemy(e, dmg, dx, dy, pierce) {

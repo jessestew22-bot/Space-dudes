@@ -1,0 +1,6 @@
+// Stand still at the ship and at every boombox: nothing should bite you. node tests/idle.js [seconds]
+const { open } = require('./lib.js');
+(async () => { const secs = +(process.argv[2] || 20), t = await open(undefined, '', .4, false); let fails = 0;
+  const r = await t.ev(secs => { const out = []; G = freshG('jesse'); beginPlay(true); skip(); const spots = [['ship', P.x, P.y], ...boxes.map((b, i) => [`box${i} @${b.x / 16 | 0},${b.y / 16 | 0}`, b.x - 5, b.y - 14])];
+    for (const [n, x, y] of spots) { G = freshG('jesse'); for (const z in ZP) G.seen['z_' + z] = 1; G.checkpoint = { x, y }; beginPlay(false); skip(); let hit = 0, who = ''; for (let f = 0; f < secs * 60 && !hit; f++) { const e0 = P.energy; run(1); skip(); if (P.energy < e0) { hit = f / 60; who = enemies.filter(e => !e.dead && Math.hypot(e.x - P.x, e.y - P.y) < 200).map(e => `${e.type}@${e.sx / 16 | 0},${e.sy / 16 | 0}`).join(' '); } } out.push([n, hit, who]); } return out; }, secs);
+  for (const [n, h, w] of r) { if (h) fails++; console.log(h ? 'FAIL' : 'PASS', n, h ? `bitten at ${h.toFixed(1)}s, nearby: ${w}` : ''); } console.log('fails', fails, t.errs); await t.b.close(); process.exitCode = fails || t.errs.length ? 1 : 0; })();

@@ -12,5 +12,6 @@ Metroid-style platform shooter from Ian's pitch. One HTML file. All art, music a
   - `node tests/walk.js [jesse|ian]` plays the real game start to credits
   - `node tests/bossbot.js <worm|prism|cop|queen>` checks boss difficulty with an average bot
   - `node tests/layout.js` dialogue never covers buttons, 4 phone layouts
+  - `node tests/idle.js` nothing bites you at the ship or any boombox
   - `node tests/smoke.js` real taps, saves, death, shop, warp, sound
 - Debug: `#jesse`, `#ian` (skip menus), `#ending`, `?q=1.5` (lock render scale)

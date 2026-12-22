@@ -81,6 +81,7 @@ function stepHero() {
 }
 const muzzle = (aim = P.aim) => aim < 0 ? [P.x + 5 + P.face, P.y - 7] : aim > 0 ? [P.x + 5 + P.face, P.y + 15] : [P.x + 5 + P.face * 13, P.y + 3];
 function fire(big, aim = P.aim) {
+  P.hot = 150;
   const [x, y] = muzzle(aim), a = aim < 0 ? -Math.PI / 2 : aim > 0 ? Math.PI / 2 : P.face > 0 ? 0 : Math.PI, sp = big ? 5.4 : 6.6, sx = aim > 0 && P.onGround ? P.y + 12 : y, pw = G.shop.pep ? 1.6 : 1;
   shots.push({ x, y: sx, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r: big ? 8 : 3, life: big ? 62 : 34, big, dmg: (big ? 5 : 1) * pw, col: big ? COLS.pink : COLS.mag, hit: [] }); P.recoil = big ? 1.4 : .7;
   if (big) { Snd.sfx.big(x); trauma(.42); wave(x, y, .8, 5); ring(x, y, 26, COLS.pink, { life: 12 }); sparks(x, y, 16, COLS.pink, { ang: a, spread: .6, max: 5.5, grav: 0 }); glow(x, y, 38, [1, .8, 1], 7, 1.3); stop(2); if (!aim) P.vx -= P.face * 1.9; else if (aim > 0 && !P.onGround) P.vy = Math.min(P.vy, -2.2); buzz(18); }
@@ -134,7 +135,7 @@ function triggers() {
   if (G.escape && Math.abs(px - (shipPos.x + 30)) < 46 && py > shipPos.y - 60 && py < shipPos.y + 6) startEnding();
 }
 function zoneMusic() { Snd.music(G.radio != null && G.tapes[G.radio] ? TAPES[G.radio].tr : zoneNow); }
-function useBox(b) { const first = !G.boxes[b.id]; G.boxes[b.id] = 1; G.checkpoint = { x: b.x - 5, y: b.y - 14 }; const heal = P.energy < G.maxEnergy; P.energy = G.maxEnergy; save(); Snd.sfx.save(); ring(b.x, b.y - 12, 40, COLS.pink, { life: 24 }); embers(b.x, b.y - 12, 16, COLS.cyan, { max: 1.8 }); toast(first ? 'KSPC BOOMBOX · saved + recharged' : heal ? 'Saved + recharged' : 'Saved'); enemies.forEach(e => { if (e.dead && !e.minion && !near60(e)) Object.assign(e, makeEnemy(e.type, e.sx, e.sy)); }); }
+function useBox(b) { const first = !G.boxes[b.id]; G.boxes[b.id] = 1; G.checkpoint = { x: b.x - 5, y: b.y - 14 }; const heal = P.energy < G.maxEnergy; P.energy = G.maxEnergy; save(); Snd.sfx.save(); ring(b.x, b.y - 12, 40, COLS.pink, { life: 24 }); embers(b.x, b.y - 12, 16, COLS.cyan, { max: 1.8 }); toast(first ? 'KSPC BOOMBOX · saved + recharged. Bugs hate this station.' : heal ? 'Saved + recharged' : 'Saved'); enemies.forEach(e => { if (e.dead && !e.minion && !near60(e)) Object.assign(e, makeEnemy(e.type, e.sx, e.sy)); }); }
 function warpTo(b) { Snd.sfx.warp(); flash([.6, .9, 1], 1); P = Object.assign(newPlayer(b.x - 5, b.y - 14), { energy: P.energy }); trail = []; shots = []; pickups = []; nearBox = b; G.checkpoint = { x: b.x - 5, y: b.y - 14 }; snapCam(); ring(b.x, b.y - 8, 70, COLS.cyan, { life: 30 }); embers(b.x, b.y - 8, 40, COLS.cyan, { max: 3.4, life: 60 }); }
 function gateHint() {
   if (G.gateOpen || state !== 'play') return; const c = ['richie', 'eli', 'bigt'].filter(k => G.crew[k]).length, f = Object.keys(G.fuel).length;
