@@ -1,54 +1,19 @@
-// Headless smoke test: node tests/smoke.js  (screenshots -> .shots/)
-const path = require('path'), fs = require('fs');
-const { chromium, devices } = require(path.join(require('child_process').execSync('npm root -g').toString().trim(), 'playwright'));
-const root = path.resolve(__dirname, '..');
-const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body>' + fs.readFileSync(root + '/dist/space-dudes.html', 'utf8') + '</body></html>';
-fs.mkdirSync(root + '/.shots', { recursive: true });
-fs.writeFileSync(root + '/.shots/test.html', html);
-const url = 'file://' + root + '/.shots/test.html';
-const wait = ms => new Promise(r => setTimeout(r, ms));
-(async () => {
-  const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' }).catch(() => chromium.launch());
-  const errs = [];
-  const mk = async (vp, hash = '') => {
-    const ctx = await b.newContext({ viewport: vp, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-    const p = await ctx.newPage(); p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-    await p.goto(url + hash); await wait(400); return p;
-  };
-  const shot = (p, n) => p.screenshot({ path: `${root}/.shots/${n}.png` });
-  const skip = async (p, n = 40) => { for (let i = 0; i < n; i++) { const s = await p.evaluate(() => state); if (s !== 'dialog' && s !== 'banner') break; await p.evaluate(() => advance()); await wait(30); } };
-  // landscape iPhone
-  let p = await mk({ width: 844, height: 390 });
-  await shot(p, '01-boot');
-  await p.click('#btnStart'); await wait(300); await shot(p, '02-title');
-  await p.click('#btnNew'); await wait(300); await shot(p, '03-select');
-  await p.click('#pickJesse'); await wait(900); await shot(p, '04-intro');
-  await skip(p); await wait(200); await shot(p, '05-banner'); await skip(p);
-  await wait(1500); await shot(p, '06-play-surface');
-  const tp = async (x, y, n, extra = '') => { await p.evaluate(`P.x=${x};P.y=${y};P.vx=0;P.vy=0;${extra};snapCam();`); await wait(900); await skip(p); await wait(300); await shot(p, n); };
-  await tp(20 * 16, 19 * 16, '07-caves');
-  await tp(54 * 16, 27 * 16, '08-richie');
-  await tp(80 * 16, 6 * 16, '09-crystal', 'G.ab.dj=true');
-  await tp(70 * 16, 27 * 16, '10-eli');
-  await tp(60 * 16, 42 * 16, '11-acid');
-  await tp(44 * 16, 43 * 16, '12-bigt');
-  console.log('crew', JSON.stringify(await p.evaluate(() => G.crew)), 'ab', JSON.stringify(await p.evaluate(() => G.ab)));
-  // collect fuel
-  await p.evaluate(() => { items.forEach(it => { if (it.type === 'F') G.fuel[it.id] = true; }); });
-  await tp(14 * 16 + 2, 43 * 16, '13-gate');
-  console.log('gate', await p.evaluate(() => G.gateOpen));
-  await tp(20 * 16, 60 * 16, '14-boss'); await wait(1500); await skip(p); await p.evaluate(() => { boss.x = P.x + 40; boss.t = 600; boss.cd = 999; }); await wait(300); await shot(p, '15-boss-fight');
-  await p.evaluate(() => { boss.hp = 0; bossDie(); }); await wait(2600); await skip(p); await wait(300); await skip(p); await skip(p); await wait(600);
-  await shot(p, '16-escape');
-  console.log('escape', await p.evaluate(() => [G.escape, G.escapeT, tileAt(6, 58), tileAt(3, 13)]));
-  await tp(3 * 16, 30 * 16, '17-shaft');
-  await tp(11 * 16, 11 * 16, '18-ship'); await wait(4000); await shot(p, '19-ending-ext'); await wait(5000); await shot(p, '20-ending-int');
-  await p.evaluate(() => { endT = 1810; }); await wait(1500); await shot(p, '21-credits');
-  // portrait
-  const q = await mk({ width: 390, height: 844 }, '#ian');
-  await wait(800); await q.evaluate(() => advance()); await wait(500); await q.screenshot({ path: root + '/.shots/22-portrait.png' });
-  await q.evaluate(() => say([['eli', 'Oh great. It\'s the portrait-mode brothers.']])); await wait(1500); await q.screenshot({ path: root + '/.shots/23-portrait-dialog.png' });
-  await q.evaluate(() => { advance(); advance(); openMap(); }); await wait(300); await q.screenshot({ path: root + '/.shots/24-map.png' });
-  console.log('ERRORS', errs.length ? errs : 'none');
-  await b.close();
-})();
+// Real taps on a fake phone, then save / death / shop / warp / sound: node tests/smoke.js
+const { open } = require('./lib.js');
+(async () => { let fails = 0; const ok = (n, v, x) => { if (!v) fails++; console.log(v ? 'PASS' : 'FAIL', n, x === undefined ? '' : JSON.stringify(x)); };
+  const flow = async () => { const t = await open({ width: 844, height: 390 }, '', 1), { p, ev } = t, st = () => ev(() => state); await ev(() => { manual.on = false; });
+    await p.tap('#btnStart'); ok('start -> title', await st() === 'title'); await p.tap('#btnNew'); ok('new -> select', await st() === 'select'); await p.waitForTimeout(500); await t.p.screenshot({ path: t.p ? require('./lib.js').root + '/.shots/s-select.png' : '' }); await p.tap('#pickIan'); ok('intro dialogue', await st() === 'dialog');
+    let n = 0; while (await st() !== 'play' && n++ < 80) { await p.touchscreen.tap(420, 60); await p.waitForTimeout(130); } ok('taps reach play', await st() === 'play', n);
+    const cdp = await t.c.newCDPSession(p), touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts }), mid = id => ev(i => { const r = $(i).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, id), [px, py] = await mid('pad'), [jx, jy] = await mid('btnA'), [fx, fy] = await mid('btnB');
+    const x0 = await ev(() => P.x); await touch('touchStart', [{ x: px + 50, y: py, id: 1 }]); await p.waitForTimeout(700); const x1 = await ev(() => P.x); ok('pad runs right', x1 > x0 + 15, [x0 | 0, x1 | 0]);
+    await ev(() => { window.__m = [0, 0]; const u = update; window.__w = setInterval(() => { if (P.vy < 0) __m[0] = 1; if (shots.length) __m[1] = 1; }, 8); }); await touch('touchStart', [{ x: px + 50, y: py, id: 1 }, { x: jx, y: jy, id: 2 }, { x: fx, y: fy, id: 3 }]); await p.waitForTimeout(500); ok('run + jump + fire together', await ev(() => tc.right && tc.jump && tc.fire && __m[0] && __m[1])); await touch('touchEnd', []); await p.waitForTimeout(150); ok('letting go stops', await ev(() => !tc.right && !tc.jump && !tc.fire)); await ev(() => clearInterval(__w));
+    ok('pause pad free', await ev(() => { openPause(); return state === 'pause'; })); await p.tap('#pResume'); ok('resume', await st() === 'play'); ok('no errors (taps)', !t.errs.length, t.errs); await t.b.close(); };
+  const state_ = async () => { const t = await open(undefined, '', .6), { ev } = t;
+    const r = await ev(() => { const o = {}; startNewGame('jesse'); skip(); G.ab = { dj: 1, charge: 1, dash: 1 }; G.crew = { richie: 1 }; G.order = ['richie']; G.shiny = 200; G.fuel = { a: 1 }; G.broken.push('5,5'); const b = boxes[2]; at(b.x / 16 | 0, 0); P.x = b.x - 5; P.y = b.y - 14; useBox(b); skip(); const cp = { ...G.checkpoint };
+      openShop(); $('menu').querySelector('.item').click(); o.bought = Object.keys(G.shop).length === 1 && G.shiny < 200; closeShop(); G.boxes[boxes[0].id] = 1; nearBox = b; openMap(); closeMap(); warpTo(boxes[0]); o.warp = Math.abs(P.x - boxes[0].x) < 20; warpTo(b); save(); showTitle(); o.cont = !$('btnCont').hidden; G = null; $('btnCont').click(); o.loaded = state === 'play' && G.ab.dash && G.crew.richie && G.fuel.a && Math.abs(P.x - cp.x) < 20 && grid[5][5] === '.'; o.dashBtn = !$('btnC').hidden;
+      run(30); P.inv = 0; P.energy = 1; hurt(50, P.x); o.died = state === 'dead'; return o; }); await t.p.waitForTimeout(2600); r.respawned = await ev(() => state === 'play' && P.energy > 20 && !P.dead);
+    r.midQueen = await ev(() => { G.dead = { worm: 1, prism: 1, cop: 1, queen: 1 }; G.gateOpen = true; save(); showTitle(); $('btnCont').click(); return G.escape && !!G.escapeT; }); for (const k in r) ok(k, r[k]); ok('no errors (state)', !t.errs.length, t.errs); await t.b.close(); };
+  const sound = async () => { const t = await open(undefined, '', .4), { ev, p } = t; await ev(() => { const C = AudioNode.prototype.connect; AudioNode.prototype.connect = function (d, ...a) { if (d === this.context.destination && this instanceof GainNode && !window.__an) { __an = this.context.createAnalyser(); __an.fftSize = 32768; C.call(this, __an); } return C.call(this, d, ...a); }; window.__an = null; Snd.unlock(); }); await ev(() => { G = freshG('jesse'); beginPlay(false); skip(); });
+    const res = await ev(async () => { const rms = {}; const wait = ms => new Promise(r => setTimeout(r, ms)); const an = __an; for (const tr of Object.keys(Snd.TR)) { intensity = .8; Snd.music(tr); await wait(1500); const a = new Float32Array(an.fftSize); an.getFloatTimeDomainData(a); let s = 0, pk = 0; for (const v of a) { s += v * v; pk = Math.max(pk, Math.abs(v)); } rms[tr] = [+(Math.sqrt(s / a.length)).toFixed(3), +pk.toFixed(2)]; } let bad = []; for (const k in Snd.sfx) try { Snd.sfx[k](P.x); } catch (e) { bad.push(k + e.message); } return { rms, bad, st: Snd.ac.state }; });
+    ok('audio running', res.st === 'running'); ok('every sfx plays', !res.bad.length, res.bad); const v = Object.entries(res.rms); ok('every track audible, none clips', v.every(([, [r, pk]]) => r > .01 && pk <= 1), res.rms); ok('no errors (sound)', !t.errs.length, t.errs); await t.b.close(); };
+  await Promise.all([flow(), state_(), sound()]); console.log('fails', fails); process.exitCode = fails ? 1 : 0; })();

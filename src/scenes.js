@@ -1,0 +1,31 @@
+// ---------- SCENES: title / intro in orbit, and the ride home ----------
+let endT = 0, caps = [], capNow = null;
+function thruster(x, y, k, col = COLS.cyan) { if (parts.length < 900) { embers(x, y, 2, col, { ang: Math.PI, spread: .16, max: 5 * k, life: 26, s: 1.3 * k }); part({ x, y, life: 4, col: [1, 1, 1], s: 9 * k, a: .9 }); part({ x: x - 9 * k, y, life: 4, col, s: 17 * k, a: .7 }); } }
+function drawOrbit() {
+  VW = baseW; VH = baseH; cam.x = cam.y = 0; R.begin(0, 0); const k = Math.min(1.25, VW / 260), x = VW * .3 + Math.sin(T * .5) * 5, y = VH * (VH > VW ? .3 : .42) + Math.sin(T * .8) * 4, hide = state === 'select';
+  if (!hide) { if (frame % 2 === 0) thruster(x - 50 * k, y - 21 * k, k); R.sprite(SPR.shipFly, x, y, { sx: k, sy: k, rot: Math.sin(T * .7) * .02 }); }
+  if (scene === 'orbit') { const q = (frame % 260) / 260, dx = lerp(x + 30, VW * .78, q), dy = lerp(y, VH * .86, q * q), s = .36 * (1 - q * .85); R.sprite(SPR.shipFly, dx, dy, { sx: s, sy: s, rot: .5 }); if (frame % 2 === 0) { embers(dx, dy, 2, q > .45 ? COLS.amber : COLS.cyan, { max: .5, life: 30, s: 1 - q * .6 }); if (q > .55) smoke(dx, dy, 1, [.3, .2, .22], { s: .5, a: .3 }); } }
+  drawParts(); R.space({ t: T, mode: 1, sat: 1.12, grade: [1.04, 1, 1.04], ab: .0012, flash: flashA > 0 ? [...flashC, flashA] : [0, 0, 0, 0] });
+}
+function startEnding() {
+  if (state === 'ending') return; G.escape = false; for (const i of ['timer', 'hud', 'bossbar', 'objective', 'prompt']) $(i).hidden = true; $('bark').classList.remove('show'); state = 'ending'; endT = 0; caps = SCRIPT.ending(G.who, G.tape); capNow = null; $('app').classList.add('ending'); $('controls').classList.add('dim'); Snd.stop(); Snd.ambience('none'); Snd.sfx.boom(); parts = []; waves = []; flash([1, 1, 1], 1); clearSave(); hitstop = 0; alarm = 0;
+}
+function drawEnding() {
+  VW = baseW; VH = baseH; cam.x = cam.y = 0; R.begin(0, 0); const e = endT, K = Math.min(1.1, VW / 300), my = VH * .5, bt = Snd.beat(), bang = Math.pow(1 - bt, 2.2); T = e / 60;
+  if (e === 100) { Snd.sfx.boom(); Snd.sfx.roar(); flash([1, .95, .85], 1); trauma(1); buzz(200); } if (e === 130) Snd.music('ending');
+  if (e < 640) { // outside
+    const k = e < 100 ? e / 100 * .99 : 1 + (e - 100) / 60, race = clamp((e - 430) / 200, 0, 1), sh = cam.tr * cam.tr * 8, kick = Math.min(1, e / 110), sx = VW * lerp(.34, .56, kick) + race * race * VW * .9, sy = my + Math.sin(T * 2) * 3 - 6;
+    const jx = VW * .5 + Math.min(0, (e - 300) * 2.4) + race * race * VW * .82, jy = my - VH * .2 + Math.sin(T * 2.7) * 3, tx = VW * .2 + Math.min(0, (e - 170) * 1.6) + race * VW * .1, ty = my + VH * .24 + Math.sin(T * 1.7) * 4;
+    if (e > 60 && frame % 2 === 0) { thruster(sx - 50 * K, sy - 21 * K, K * (1 + race)); if (e > 170) { thruster(jx - 30 * K, jy + 1, K * .7 * (1 + race), COLS.amber); thruster(tx - 40 * K * .8, ty - 6, K * .6, COLS.amber); } }
+    R.sprite(SPR.pizzaTruck, tx, ty, { sx: K * .75, sy: K * .75, rot: Math.sin(T * 2.2) * .05 - .04 }); R.sprite(SPR.jet, jx, jy, { sx: K, sy: K, rot: Math.sin(T * 2) * .03 }); R.sprite(SPR.shipFly, sx + rand(-sh, sh), sy + rand(-sh, sh), { sx: K, sy: K, rot: -.03 + Math.sin(T * 1.4) * .02 }); drawParts(); R.space({ t: T, mode: 2, k, ab: .001 + cam.tr * .01, flash: flashA > 0 ? [...flashC, flashA] : [0, 0, 0, 0], sat: 1.12 }); caption(); return;
+  }
+  // inside: five guys, one radio
+  const s = Math.min(VW / 300, VH / 188), wd = Math.max(1, Math.min(1.3, VW / (322 * s))), X = v => VW / 2 + v * s * wd, Y = v => my + v * s, O = G.other, late = w => w === 'ian' && e < 1010 ? .1 : 1, port = (w, x, y, sc, amp, ph = 0) => { const q = Math.pow(1 - ((bt + ph) % 1), 2.2) * late(w); R.sprite(SPR.seat, X(x), Y(y + 6), { sx: s * sc, sy: s * sc }); R.sprite(SPR[`port_${w}_${late(w) < 1 ? 'smile' : (Math.floor(e / 118 + x) % 3 ? 'yell' : 'smile')}`], X(x), Y(y + q * amp), { sx: s * sc * (1 + q * .03), sy: s * sc * (1 - q * .05), rot: Math.sin(e * .053 + x) * .05 + q * .07 * (x > 0 ? 1 : -1) * late(w) }); };
+  port('eli', -88, 10, 1.1, 9); port(O, 0, 2, 1.1, 9, .02); port('bigt', 88, 10, 1.14, 15); port(G.who, -46, 50, 1.55, 13); port('richie', 46, 50, 1.55, 13, .03);
+  R.sprite(SPR.cockpit, X(0), Y(0), { sx: 2 * s * wd, sy: 2 * s }); const ex = (VH - 188 * s) / 2; if (ex > 0) for (const d of [-1, 1]) R.sprite(SPR.px, VW / 2, my + d * (94 * s + ex / 2 - 1), { sx: VW / 3, sy: ex / 4 + 1, tint: [.047, .04, .094] }); const wx = (VW - 324 * s * wd) / 2; if (wx > 0) for (const d of [-1, 1]) R.sprite(SPR.px, VW / 2 + d * (162 * s * wd + wx / 2 - 1), my, { sx: wx / 4 + 1, sy: VH / 3, tint: [.047, .04, .094] });
+  const sw = Math.sin(e * .07) * .22 + bang * .16; for (const [dx, r] of [[-5, .1], [6, -.08]]) R.sprite(SPR.dice, X(dx), Y(-70), { sx: s * 1.05, sy: s * 1.05, rot: sw + r });
+  for (let i = 0; i < 24; i++) { const h = (3 + Math.abs(Math.sin(e * .11 + i * 1.9) * Math.sin(e * .043 + i * .7)) * 15) * (.45 + bang * .75), c = i < 14 ? COLS.cyan : i < 20 ? COLS.pink : COLS.amber; R.part(X(-47 + i * 4.1), Y(86 - h / 2), 1.5 * s, h / 2 * s, 0, c[0], c[1], c[2], .95, 6, 0); } R.part(X(0), Y(74), 70 * s, 26 * s, 0, 1, .4, .8, .16 + bang * .22, 0, 0);
+  if (frame % 5 === 0) part({ x: X(rand(-60, 60)), y: Y(56), vx: rand(-.5, .5), vy: rand(-1.6, -.8), life: 60, s: 4 * s, kind: 5, col: pickOf([COLS.cyan, COLS.pink, COLS.gold]), a: .9, fin: 1 }); drawParts(); R.space({ t: T, mode: 3, beat: bang, ab: .0008 + bang * .0014, sat: 1.15, flash: flashA > 0 ? [...flashC, flashA] : [0, 0, 0, 0] }); caption();
+}
+function caption() { const c = [...caps].reverse().find(q => endT >= q[0] && endT < q[0] + 165) || null; if (c === capNow) return; capNow = c; const el = $('caption'); if (!c) return el.classList.remove('show'); const r = c[1].startsWith('radio:'), w = c[1].replace('radio:', ''); el.innerHTML = ''; if (w !== 'narr') { const b = document.createElement('b'); b.textContent = (r ? 'RADIO · ' : '') + CREW[w].name; b.style.color = `rgb(${CREW[w].rgb.map(v => v * 255 | 0)})`; el.append(b); } el.append(document.createTextNode(c[2])); el.classList.add('show'); }
+function stepEnding() { endT++; stepFx(); if (endT === (G.tape ? 1960 : 1760)) { $('caption').classList.remove('show'); capNow = 0; caps = []; showCredits(); } }

@@ -1,205 +1,100 @@
-// ---------- AUDIO: everything synthesized, original music only ----------
+// ---------- AUDIO: a small synth band. Everything is original and generated live. ----------
+let intensity = 0; // 0 calm .. 1 fighting. Music leans in as it rises.
 const Snd = (() => {
-  let ctx = null, master, musicBus, sfxBus, delay, delayFb, noiseBuf;
-  let cur = null, nextStep = 0, nextTime = 0, timer = null;
-  let muted = false;
-  const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
-  const N = {}; // note names -> midi
-  'C C# D D# E F F# G G# A A# B'.split(' ').forEach((n, i) => {
-    for (let o = 0; o < 8; o++) N[n + o] = 12 * (o + 1) + i;
-  });
-
+  let ac = null, out, musicBus, duck, drumBus, sfxBus, ambBus, rev, dly, dist, noiseB, pinkB, cur = null, step = 0, next = 0, t0 = 0, timer = null, muted = false, amb = null, ambName = null; const last = new Map();
+  const mt = m => 440 * Math.pow(2, (m - 69) / 12), N = {}; 'C C# D D# E F F# G G# A A# B'.split(' ').forEach((n, i) => { for (let o = 0; o < 8; o++) N[n + o] = 12 * (o + 1) + i; });
+  const G_ = (v, to) => { const g = ac.createGain(); g.gain.value = v; if (to) g.connect(to); return g; };
   function unlock() {
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-    if (!ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      ctx = new AC();
-      master = ctx.createGain(); master.gain.value = 0.8; master.connect(ctx.destination);
-      const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
-      comp.connect(master);
-      musicBus = ctx.createGain(); musicBus.gain.value = 0.55; musicBus.connect(comp);
-      sfxBus = ctx.createGain(); sfxBus.gain.value = 0.7; sfxBus.connect(comp);
-      delay = ctx.createDelay(1); delay.delayTime.value = 0.32;
-      delayFb = ctx.createGain(); delayFb.gain.value = 0.32;
-      const dl = ctx.createGain(); dl.gain.value = 0.35;
-      delay.connect(delayFb); delayFb.connect(delay); delay.connect(dl); dl.connect(musicBus);
-      noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-      const d = noiseBuf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    if (!ac) {
+      const A = window.AudioContext || window.webkitAudioContext; if (!A) return; ac = new A({ latencyHint: 'interactive' });
+      const lim = ac.createDynamicsCompressor(); lim.threshold.value = -9; lim.ratio.value = 9; lim.attack.value = .003; lim.release.value = .16; out = G_(.92, ac.destination); lim.connect(out);
+      musicBus = G_(.62, lim); duck = G_(1, musicBus); drumBus = G_(.95, musicBus); sfxBus = G_(.85, lim); ambBus = G_(.3, lim);
+      const sr = ac.sampleRate, L = (sr * 2.6) | 0, ir = ac.createBuffer(2, L, sr); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < L; i++) { const k = i / L; lp += ((Math.random() * 2 - 1) - lp) * (.65 - k * .5); d[i] = lp * Math.pow(1 - k, 2.7); } }
+      const cv = ac.createConvolver(); cv.buffer = ir; const cg = G_(1.5, lim); cv.connect(cg); rev = G_(1, cv);
+      dly = ac.createDelay(1.5); dly.delayTime.value = .33; const fb = G_(.36, dly), dlp = ac.createBiquadFilter(); dlp.type = 'lowpass'; dlp.frequency.value = 2600; dly.connect(dlp); dlp.connect(fb); dlp.connect(G_(.42, musicBus)); dlp.connect(G_(.2, rev));
+      dist = ac.createWaveShaper(); const cu = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 512 - 1; cu[i] = Math.tanh(x * 7) * .8; } dist.curve = cu; const cab = ac.createBiquadFilter(); cab.type = 'lowpass'; cab.frequency.value = 3400; cab.Q.value = .8; dist.connect(cab); cab.connect(G_(.34, duck)); cab.connect(G_(.05, rev));
+      noiseB = ac.createBuffer(1, sr * 2, sr); pinkB = ac.createBuffer(1, sr * 4, sr); const n = noiseB.getChannelData(0), p = pinkB.getChannelData(0); let b0 = 0, b1 = 0, b2 = 0; for (let i = 0; i < n.length; i++) n[i] = Math.random() * 2 - 1; for (let i = 0; i < p.length; i++) { const w = Math.random() * 2 - 1; b0 = .997 * b0 + .03 * w; b1 = .985 * b1 + .06 * w; b2 = .95 * b2 + .12 * w; p[i] = (b0 + b1 + b2) * .8; }
+      out.gain.value = muted ? 0 : .92; if (cur) { const c = cur; cur = null; music(c); } if (ambName) { const a = ambName; ambName = null; ambience(a); }
     }
-    if (ctx.state !== 'running') ctx.resume();
-    // silent blip keeps iOS happy
-    const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();
-    s.buffer = b; s.connect(ctx.destination); s.start(0);
+    if (ac.state !== 'running') ac.resume(); const s = ac.createBufferSource(); s.buffer = ac.createBuffer(1, 1, 22050); s.connect(ac.destination); s.start(0);
   }
-
-  function tone(t, freq, dur, { type = 'square', vol = 0.2, a = 0.005, r = 0.08, cut = 0, q = 1, bus, slide = 0, send = 0, detune = 0 } = {}) {
-    if (!ctx) return;
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.type = type; o.frequency.setValueAtTime(freq, t); o.detune.value = detune;
-    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, freq * slide), t + dur + r);
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vol, t + a);
-    g.gain.setValueAtTime(vol, t + Math.max(a, dur));
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + r);
-    let node = o;
-    if (cut) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cut; f.Q.value = q; o.connect(f); node = f; }
-    node.connect(g); g.connect(bus || musicBus);
-    if (send) { const sg = ctx.createGain(); sg.gain.value = send; g.connect(sg); sg.connect(delay); }
-    o.start(t); o.stop(t + dur + r + 0.05);
+  // one voice. o: type, vol, a(ttack), r(elease), cut, cut2, q, slide, det, pan, bus, rv, dl, vib
+  function v(t, f, d, o = {}) {
+    const g = ac.createGain(), a = o.a || .004, r = o.r || .08, vol = o.vol || .1, end = t + d + r; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol, t + a); if (o.dec) g.gain.exponentialRampToValueAtTime(Math.max(.0002, vol * o.dec), t + Math.max(a + .01, d)); else g.gain.setValueAtTime(vol, t + Math.max(a, d)); g.gain.exponentialRampToValueAtTime(.0001, end);
+    let node = g; if (o.cut) { const q = ac.createBiquadFilter(); q.type = o.ft || 'lowpass'; q.Q.value = o.q || .8; q.frequency.setValueAtTime(o.cut, t); if (o.cut2) q.frequency.exponentialRampToValueAtTime(o.cut2, t + d + r * .5); q.connect(g); node = q; }
+    const dets = o.uni ? [-o.uni, 0, o.uni] : [o.det || 0]; for (const c of dets) { const s = ac.createOscillator(); s.type = o.type || 'sine'; s.frequency.setValueAtTime(f, t); if (o.slide) s.frequency.exponentialRampToValueAtTime(Math.max(18, f * o.slide), t + (o.st || d + r)); s.detune.value = c; if (o.vib) { const l = ac.createOscillator(), lg = G_(o.vib, s.detune); l.frequency.value = 5.4; l.connect(lg); l.start(t + .12); l.stop(end); } s.connect(node); s.start(t); s.stop(end + .02); }
+    send(g, o); return g;
   }
-  function noise(t, dur, { vol = 0.2, hp = 0, lp = 0, bus, r = 0.05 } = {}) {
-    if (!ctx) return;
-    const s = ctx.createBufferSource(); s.buffer = noiseBuf;
-    const g = ctx.createGain(); let node = s;
-    if (hp) { const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp; node.connect(f); node = f; }
-    if (lp) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node.connect(f); node = f; }
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + r);
-    node.connect(g); g.connect(bus || musicBus);
-    s.start(t, Math.random() * 0.5); s.stop(t + dur + r + 0.05);
-  }
-  const kick = (t, v = 0.7) => tone(t, 150, 0.04, { type: 'sine', vol: v, slide: 0.28, r: 0.18 });
-  const snare = (t, v = 0.28) => { noise(t, 0.05, { vol: v, hp: 1200, r: 0.16 }); tone(t, 190, 0.03, { type: 'triangle', vol: v * 0.8, r: 0.08 }); };
-  const hat = (t, v = 0.07, open) => noise(t, open ? 0.08 : 0.01, { vol: v, hp: 7000, r: open ? 0.1 : 0.03 });
-
-  // chord helper: root midi + quality
-  const triad = (root, minor) => [root, root + (minor ? 3 : 4), root + 7];
-
-  // ---- tracks: step(i, t, sd) schedules 16th-note step i (sd = 16th duration)
-  const LEIT = [ // original leitmotif, 4 bars of 16ths (A minor)
-    [N.A4,-1,-1,N.C5,-1,-1,N.E5,-1,N.D5,-1,N.C5,-1,-1,-1,N.B4,-1],
-    [N.A4,-1,-1,-1,N.F4,-1,N.A4,-1,N.C5,-1,-1,-1,-1,-1,-1,-1],
-    [N.G4,-1,-1,N.C5,-1,-1,N.E5,-1,N.G5,-1,N.E5,-1,N.D5,-1,N.C5,-1],
-    [N.B4,-1,-1,-1,N.D5,-1,-1,-1,N.G4,-1,-1,-1,-1,-1,-1,-1],
-  ];
-  const TRACKS = {
-    title: {
-      bpm: 96, bars: 8,
-      chords: [[N.A2, 1], [N.F2, 0], [N.C3, 0], [N.G2, 0]],
-      step(i, t, sd) {
-        const bar = (i >> 4), s = i & 15, [root, mi] = this.chords[bar % 4];
-        if (s % 2 === 0) tone(t, mtof(root), sd * 1.6, { type: 'sawtooth', vol: 0.16, cut: 500, q: 4 });
-        const ch = triad(root + 24, mi), arp = [0, 1, 2, 1];
-        tone(t, mtof(ch[arp[s % 4]] + (s >= 8 ? 12 : 0)), sd * 0.8, { type: 'square', vol: 0.045, cut: 2400, send: 0.5 });
-        if (s === 0) ch.forEach((n, k) => tone(t, mtof(n + 12), sd * 15, { type: 'sawtooth', vol: 0.035, a: 0.4, r: 0.6, cut: 1400, detune: k * 7 - 7 }));
-        if (bar >= 4) { const m = LEIT[bar % 4][s]; if (m > 0) tone(t, mtof(m), sd * 2.5, { type: 'square', vol: 0.07, cut: 3000, send: 0.6, r: 0.2 }); }
-        if (s === 0 || s === 8) kick(t, 0.5);
-        if (s === 4 || s === 12) snare(t, 0.18);
-        if (s % 2 === 0) hat(t, 0.04);
-      },
-    },
-    explore: {
-      bpm: 84, bars: 8,
-      chords: [[N.D3, 1], [N.A2 + 1, 0], [N.C3, 0], [N.A2, 1]],
-      step(i, t, sd) {
-        const bar = i >> 4, s = i & 15, [root, mi] = this.chords[bar % 4];
-        if (s === 0 || s === 10) tone(t, mtof(root - 12), sd * 5, { type: 'triangle', vol: 0.22, r: 0.3 });
-        const ch = triad(root + 12, mi);
-        if (s % 3 === 0) tone(t, mtof(ch[(s / 3) % 3] + 12), sd * 0.7, { type: 'sine', vol: 0.07, send: 0.8, r: 0.3 });
-        if (s === 0) ch.forEach((n, k) => tone(t, mtof(n), sd * 16, { type: 'sawtooth', vol: 0.022, a: 1.2, r: 1, cut: 700, detune: k * 9 - 9 }));
-        if (bar % 8 === 6 && s % 4 === 0) { const m = LEIT[(s >> 2) % 4][0] - 2; tone(t, mtof(m + 12), sd * 3, { type: 'sine', vol: 0.05, send: 0.9 }); }
-        if (s === 0) kick(t, 0.35);
-        if (s === 14 && bar % 2) noise(t, 0.2, { vol: 0.03, hp: 3000, r: 0.3 });
-      },
-    },
-    boss: {
-      bpm: 140, bars: 4,
-      chords: [[N.E2, 1], [N.C2, 0], [N.D2, 0], [N.B1, 1]],
-      step(i, t, sd) {
-        const bar = i >> 4, s = i & 15, [root, mi] = this.chords[bar % 4];
-        tone(t, mtof(root + (s % 4 === 2 ? 12 : 0)), sd * 0.8, { type: 'sawtooth', vol: 0.15, cut: 900, q: 6 });
-        if (s % 4 === 0) kick(t, 0.75);
-        if (s === 4 || s === 12) snare(t, 0.3);
-        hat(t, s % 2 ? 0.03 : 0.06);
-        const m = LEIT[bar % 4][s];
-        if (m > 0) tone(t, mtof(m - 5 + 12), sd * 1.8, { type: 'square', vol: 0.06, cut: 3500 });
-        if (s === 0) triad(root + 24, mi).forEach(n => tone(t, mtof(n), sd * 6, { type: 'sawtooth', vol: 0.03, cut: 2000 }));
-      },
-    },
-    escape: {
-      bpm: 168, bars: 4,
-      chords: [[N.A2, 1], [N.G2, 0], [N.F2, 0], [N.E2, 0]],
-      step(i, t, sd) {
-        const bar = i >> 4, s = i & 15, [root] = this.chords[bar % 4];
-        tone(t, mtof(root + (s % 2 ? 12 : 0)), sd * 0.7, { type: 'sawtooth', vol: 0.14, cut: 1100, q: 5 });
-        if (s % 4 === 0) kick(t, 0.8);
-        if (s % 8 === 4) snare(t, 0.32);
-        hat(t, 0.05);
-        if (s % 8 === 0) tone(t, mtof(root + 36), sd * 2, { type: 'square', vol: 0.06, slide: 0.98 });
-        if (s === 0 && bar % 2 === 0) tone(t, 880, sd * 3, { type: 'square', vol: 0.04, slide: 0.5 }); // alarm sweep
-      },
-    },
-    ending: { // the car-radio anthem (original)
-      bpm: 116, bars: 8,
-      chords: [[N.E2, 0], [N.B1, 0], [N.C2 + 1, 1], [N.A1, 0]],
-      mel: [
-        [N.E5,-1,N.E5,-1,N.F5+1,-1,N.G5+1,-1,-1,-1,N.F5+1,-1,N.E5,-1,N.B4,-1],
-        [N.D5+1,-1,-1,-1,N.B4,-1,-1,-1,N.F5+1,-1,-1,-1,N.D5+1,-1,-1,-1],
-        [N.E5,-1,N.E5,-1,N.F5+1,-1,N.G5+1,-1,-1,-1,N.B5,-1,N.G5+1,-1,N.F5+1,-1],
-        [N.E5,-1,-1,-1,N.C5+1,-1,-1,-1,N.E5,-1,N.F5+1,-1,N.E5,-1,-1,-1],
-      ],
-      step(i, t, sd) {
-        const bar = i >> 4, s = i & 15, [root, mi] = this.chords[bar % 4];
-        // power chords, chugging 8ths
-        if (s % 2 === 0) [0, 7, 12].forEach((iv, k) => tone(t, mtof(root + 12 + iv), sd * 1.5, { type: 'sawtooth', vol: 0.05, cut: 1800, q: 2, detune: k * 4 }));
-        tone(t, mtof(root + (s % 4 === 3 ? 12 : 0)), sd * 0.9, { type: 'square', vol: 0.08, cut: 700 });
-        if (s === 0 || s === 6 || s === 8 || s === 11) kick(t, 0.85);
-        if (s === 4 || s === 12) snare(t, 0.38);
-        hat(t, s % 2 ? 0.035 : 0.07, s === 14);
-        if (bar >= 0) {
-          const m = this.mel[bar % 4][s];
-          if (m > 0 && !(bar < 2 && s > 8)) tone(t, mtof(m), sd * 1.9, { type: 'square', vol: 0.085, cut: 4200, send: 0.35, r: 0.12 });
-          if (m > 0 && bar >= 4) tone(t, mtof(m - 12), sd * 1.9, { type: 'sawtooth', vol: 0.04, cut: 2500 });
-        }
-        if (s === 0) triad(root + 24, mi).forEach(n => tone(t, mtof(n), sd * 15, { type: 'triangle', vol: 0.03, a: 0.2 }));
-      },
-    },
+  function send(g, o) { let e = g; if (o.pan && ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, o.pan)); g.connect(p); e = p; } e.connect(o.bus || duck); if (o.rv) e.connect(G_(o.rv, rev)); if (o.dl) e.connect(G_(o.dl, dly)); }
+  function nz(t, d, o = {}) { const s = ac.createBufferSource(); s.buffer = o.pink ? pinkB : noiseB; s.playbackRate.value = o.rate || 1; const g = ac.createGain(), r = o.r || .06; g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(o.vol || .1, t + (o.a || .002)); g.gain.exponentialRampToValueAtTime(.0001, t + d + r); let n = s; for (const [ty, k] of [['highpass', 'hp'], ['lowpass', 'lp'], ['bandpass', 'bp']]) if (o[k]) { const f = ac.createBiquadFilter(); f.type = ty; f.frequency.setValueAtTime(o[k], t); if (o[k + '2']) f.frequency.exponentialRampToValueAtTime(o[k + '2'], t + d + r); f.Q.value = o.q || .8; n.connect(f); n = f; } n.connect(g); send(g, o); s.start(t, Math.random()); s.stop(t + d + r + .02); }
+  // ---- the band
+  const pump = (t, k = .45) => { duck.gain.cancelScheduledValues(t); duck.gain.setValueAtTime(1 - k, t); duck.gain.linearRampToValueAtTime(1, t + .2); };
+  const kick = (t, k = 1) => { v(t, 165, .03, { vol: .85 * k, slide: .24, st: .12, r: .24, bus: drumBus }); nz(t, .004, { vol: .2 * k, hp: 2500, r: .012, bus: drumBus }); pump(t, .4 * k); };
+  const snare = (t, k = 1) => { nz(t, .05, { vol: .34 * k, hp: 1500, r: .15, bus: drumBus, rv: .16 }); v(t, 215, .03, { type: 'triangle', vol: .3 * k, slide: .7, r: .09, bus: drumBus }); };
+  const clap = (t, k = 1) => { for (const d of [0, .011, .024]) nz(t + d, .008, { vol: .2 * k, bp: 1700, q: 1.2, r: .05, bus: drumBus, rv: .22 }); };
+  const hat = (t, k = 1, op) => nz(t, op ? .07 : .008, { vol: .075 * k, hp: 8200, r: op ? .13 : .03, bus: drumBus, pan: .22 });
+  const tom = (t, f, k = 1) => v(t, f, .05, { vol: .5 * k, slide: .5, r: .22, bus: drumBus, rv: .15 });
+  const crash = (t, k = 1) => nz(t, .2, { vol: .15 * k, hp: 4200, r: 1.3, bus: drumBus, rv: .2, pan: -.2 });
+  const bass = (t, m, d, k = 1, c = 620) => { v(t, mt(m), d, { type: 'sawtooth', vol: .19 * k, cut: c * 2, cut2: c * .55, q: 5, r: .06 }); v(t, mt(m), d, { vol: .22 * k, r: .06 }); };
+  const pad = (t, ns, d, k = 1, c = 1100) => ns.forEach((m, i) => v(t, mt(m), d, { type: 'sawtooth', uni: 11, vol: .021 * k, a: Math.min(1.1, d * .3), r: 1.1, cut: c * .6, cut2: c, pan: (i - 1) * .5, rv: .35 }));
+  const bell = (t, m, k = 1, o = {}) => { v(t, mt(m), .03, { vol: .11 * k, r: .8, rv: .4, dl: .4, ...o }); v(t, mt(m) * 3.01, .01, { vol: .035 * k, r: .28, rv: .3, ...o }); };
+  const pluck = (t, m, k = 1, o = {}) => v(t, mt(m), .05, { type: 'square', vol: .055 * k, r: .16, cut: 3400, cut2: 700, dl: .35, rv: .1, ...o });
+  const lead = (t, m, d, k = 1, o = {}) => { v(t, mt(m), d, { type: 'sawtooth', vol: .062 * k, uni: 7, cut: 3600, q: 1, r: .13, vib: 12, dl: .3, rv: .2, ...o }); v(t, mt(m), d, { type: 'square', vol: .03 * k, cut: 2600, r: .12, vib: 12, ...o }); };
+  const gtr = (t, m, d, k = 1) => { for (const [iv, pn] of [[0, 0], [7, 0], [12, 0]]) for (const dt of [-6, 6]) v(t, mt(m + iv), d, { type: 'sawtooth', vol: .1 * k, det: dt, r: .05, bus: dist }); };
+  const keys = (t, m, d, k = 1, o = {}) => { v(t, mt(m), d, { vol: .1 * k, r: .3, dec: .3, rv: .15, ...o }); v(t, mt(m + 12), d * .5, { type: 'triangle', vol: .035 * k, r: .2, ...o }); };
+  const tri = (r, mi) => [r, r + (mi ? 3 : 4), r + 7], sv = (r, q) => ({ m7: [0, 3, 7, 10], M7: [0, 4, 7, 11], d7: [0, 4, 7, 10], m9: [0, 3, 7, 14] }[q].map(i => r + i));
+  const _ = -1, LEIT = [[N.A4, _, _, N.C5, _, _, N.E5, _, N.D5, _, N.C5, _, _, _, N.B4, _], [N.A4, _, _, _, N.F4, _, N.A4, _, N.C5, _, _, _, _, _, _, _], [N.G4, _, _, N.C5, _, _, N.E5, _, N.G5, _, N.E5, _, N.D5, _, N.C5, _], [N.B4, _, _, _, N.D5, _, _, _, N.G4, _, _, _, _, _, _, _]];
+  const bars = (i, n) => [(i >> 4) % n, i & 15, i >> 4];
+  // ---- songs. st(i step, t time, s sixteenth, x intensity)
+  const TR = {
+    title: { bpm: 98, len: 16, st(i, t, s) { const [b, q, B] = bars(i, 4), [r, m] = [[N.A2, 1], [N.F2, 0], [N.C3, 0], [N.G2, 0]][b], c = tri(r + 24, m); if (q % 2 === 0) bass(t, r - (q % 8 === 6 ? 0 : 0), s * 1.5, .9); if (q === 0) pad(t, c, s * 15, 1.5); pluck(t, c[[0, 1, 2, 1][q % 4]] + (q & 8 ? 12 : 0), .85, { pan: q % 2 ? .5 : -.5 }); if (B >= 4) { const n = LEIT[b][q]; if (n > 0) lead(t, n + (B >= 8 ? 12 : 0), s * 2.4, B >= 8 ? .9 : 1.1); } if (B >= 2) { if (q % 8 === 0) kick(t, .9); if (q % 8 === 4) { snare(t, .7); clap(t, .5); } hat(t, q % 2 ? .5 : .9, q === 14); } if (q === 0 && B % 8 === 4) crash(t); } },
+    space: { bpm: 70, len: 8, st(i, t, s) { const [b, q] = bars(i, 4), [r, m] = [[N.D3, 1], [N.A2 + 1, 0], [N.F2, 0], [N.A2, 1]][b]; if (q === 0) { pad(t, [...tri(r + 12, m), r + 26], s * 16, 1.7, 900); v(t, mt(r - 12), s * 14, { vol: .2, a: .3, r: .8 }); } if (q % 4 === 2 || q === 9) bell(t, tri(r + 24, m)[(i * 5 >> 1) % 3] + (q > 8 ? 12 : 0), .7, { pan: Math.sin(i) * .7 }); } },
+    surface: { bpm: 92, len: 16, st(i, t, s, x) { const [b, q, B] = bars(i, 4), [r, m] = [[N.A2, 1], [N.C3, 0], [N.G2, 0], [N.D3, 0]][b], c = tri(r + 12, m); if (q === 0) pad(t, c, s * 15, 1.5); if ([0, 3, 6, 10].includes(q)) bass(t, r, s * 1.6, .8, 500); if (q % 2 === 0) pluck(t, c[(q >> 1) % 3] + 12, .8, { pan: q % 4 ? .45 : -.45 }); if (B % 8 >= 4 && LEIT[b][q] > 0) bell(t, LEIT[b][q] + 12, .8); if (q === 0 || q === 10) kick(t, .6 + x * .4); if (q === 8) snare(t, .4 + x * .5); if (q % 4 === 2) hat(t, .7); if (x > .3) { hat(t, x * .6); if (q === 6) kick(t, x); if (q === 4 || q === 12) clap(t, x * .6); } } },
+    caves: { bpm: 78, len: 16, st(i, t, s, x) { const [b, q, B] = bars(i, 4), [r, m] = [[N.D2, 1], [N.A1 + 1, 0], [N.G1, 1], [N.A1, 0]][b], c = tri(r + 24, m); if (q === 0) { pad(t, c, s * 16, 1.3, 750); v(t, mt(r), s * 9, { vol: .24, a: .03, r: .9 }); } if ([0, 3, 7, 10, 13].includes(q)) bell(t, [c[0], c[2], c[1] + 12, c[2] + 12, c[0] + 12][[0, 3, 7, 10, 13].indexOf(q)] + (B % 2 && q > 7 ? 2 : 0), .7, { pan: Math.sin(i * 1.7) * .8 }); if (q === 11 && B % 2) v(t, mt(c[2] + 24), .02, { vol: .05, slide: .6, r: .12, rv: .9 }); if (x > .15) { if (q % 8 === 0) kick(t, x * .9); if (q === 4 || q === 12) snare(t, x * .6); if (q % 2 === 0) bass(t, r + 12, s, x * .7, 420); if (q % 2) hat(t, x * .7); } } },
+    crystal: { bpm: 104, len: 16, st(i, t, s, x) { const [b, q, B] = bars(i, 4), ch = [[N.F2 + 1, 'm9'], [N.D2, 'M7'], [N.A2, 'M7'], [N.E2, 'd7']][b], c = sv(ch[0] + 24, ch[1]), ar = [0, 2, 1, 3, 2, 1, 3, 2]; bell(t, c[ar[q % 8]] + (q > 7 ? 12 : 0), q % 4 ? .38 : .62, { pan: Math.sin(i * .8) * .8 }); if (q === 0) pad(t, c.slice(0, 3), s * 15, 1.1, 1700); if (q === 0 || q === 7) v(t, mt(ch[0]), s * 5, { vol: .22, a: .01, r: .4 }); if (B % 8 > 3 && q % 8 === 4) bell(t, c[3] + 12, .7); if (q === 0 || q === 8) kick(t, .35 + x * .55); if (q % 8 === 4) clap(t, .28 + x * .5); if (q % 4 === 2) hat(t, .5 + x * .5); if (x > .3 && q % 2 === 0) bass(t, ch[0] + (q % 4 === 2 ? 12 : 0), s, x * .8, 700); } },
+    acid: { bpm: 88, len: 16, st(i, t, s, x) { const [b, q, B] = bars(i, 4), r = [N.E2, N.E2, N.F2, N.D2][b], ln = [0, _, 0, 12, _, 0, 10, _, 0, _, 3, 0, _, 7, 5, 3][q]; if (ln !== _) v(t, mt(r + ln), s * .8, { type: 'sawtooth', vol: .13 + x * .05, cut: 300 + 900 * (.5 + .5 * Math.sin(i * .11)) + x * 900, cut2: 220, q: 13, r: .05, dl: .1 }); if (q === 0) pad(t, tri(r + 24, b !== 2), s * 15, .9, 700); if (q === 0 || q === 6 || q === 10) kick(t, .55 + x * .4); if (q === 4 || q === 12) snare(t, .35 + x * .5); hat(t, (q % 2 ? .25 : .5) + x * .3, q === 14); if (q === 7 && B % 2) v(t, 900, .02, { vol: .07, slide: 2.6, st: .09, r: .08, rv: .5 }); if (B % 8 > 5 && LEIT[b][q] > 0) bell(t, LEIT[b][q] - 5, .55); } },
+    frost: { bpm: 72, len: 16, st(i, t, s, x) { const [b, q, B] = bars(i, 4), ch = [[N.C3, 'M7'], [N.G2, 'M7'], [N.A2, 'm9'], [N.F2, 'M7']][b], c = sv(ch[0] + 12, ch[1]); if (q === 0) { pad(t, [c[0], c[2], c[3], c[1] + 12], s * 16, 1.7, 1500); v(t, mt(ch[0] - 12), s * 12, { vol: .18, a: .3, r: 1 }); } if (q % 4 === 0) keys(t, c[(q >> 2) % 4] + 12, s * 3, .55, { rv: .5, dl: .3, pan: q % 8 ? .4 : -.4 }); if (B % 4 > 1 && [2, 6, 11].includes(q)) bell(t, c[[3, 2, 1][[2, 6, 11].indexOf(q)]] + 24, .55, { pan: .5 }); if (x > .2) { if (q % 8 === 0) kick(t, x * .8); if (q === 8) clap(t, x * .7); if (q % 2 === 0) hat(t, x * .6); bass(t, ch[0] - (q % 4 ? 12 : 0), s * .7, x * .55, 500); } } },
+    mall: { bpm: 112, len: 16, st(i, t, s, x) { const [b, q, B] = bars(i, 4), ch = [[N.D3, 'm9'], [N.G2, 'd7'], [N.C3, 'M7'], [N.A2, 'd7']][b], c = sv(ch[0] + 12, ch[1]), sw = q % 2 ? s * .22 : 0, T1 = t + sw; if ([0, 3, 6, 11, 14].includes(q)) c.forEach((m, k) => keys(T1, m + (k ? 0 : 12), s * 1.4, .34, { pan: (k - 1.5) * .3 })); const bl = [0, _, _, 7, _, 12, _, 10, 7, _, 5, _, 4, _, 7, 11][q]; if (bl !== _) bass(T1, ch[0] - 12 + bl, s * 1.2, .72, 520); if (q === 0 || q === 7 || q === 10) kick(T1, .5 + x * .4); if (q === 4 || q === 12) { snare(T1, .34 + x * .4); clap(T1, .22); } hat(T1, q % 2 ? .4 : .7, q === 10); const ml = [[N.A5, _, N.F5, _, _, N.E5, _, N.F5, _, _, N.D5, _, _, _, _, _], [N.B4, _, _, N.D5, _, N.F5, _, _, N.E5, _, N.D5, _, _, _, _, _], [N.G5, _, N.E5, _, _, N.D5, _, N.E5, _, _, N.B4, _, _, _, _, _], [N.C5 + 1, _, _, N.E5, _, N.G5, _, _, N.F5, _, N.E5, _, _, _, _, _]][b][q]; if (B % 8 > 1 && ml > 0) v(T1, mt(ml), s * 1.6, { type: 'triangle', vol: .13, r: .16, vib: 16, rv: .25, dl: .2 }); } },
+    hive: { bpm: 80, len: 16, st(i, t, s, x) { const [b, q, B] = bars(i, 4), r = [N.C2, N.C2, N.C2 + 1, N.B1][b]; if (q === 0) { pad(t, [r + 24, r + 27, r + 30], s * 16, 1.4, 600); v(t, mt(r - 12) * 1, s * 13, { type: 'sawtooth', vol: .1, cut: 190, a: .2, r: .6 }); } if (q === 0 || q === 3) v(t, 58, .06, { vol: .6, slide: .7, r: .16, bus: drumBus }); if (q % 4 === 2) pluck(t, r + 36 + [0, 1, 6, 3][(i >> 2) % 4], .6, { pan: Math.sin(i) * .7, rv: .4 }); if (q === 13 && B % 2) nz(t, .3, { vol: .05, bp: 700, bp2: 2400, q: 6, r: .5, rv: .8 }); if (x > .2) { if (q % 4 === 0) kick(t, x * .8); if (q === 4 || q === 12) snare(t, x * .6); if (q % 2 === 0) bass(t, r + 12, s, x * .8, 480); hat(t, x * .45); } } },
+    boss: { bpm: 150, len: 16, st(i, t, s) { const [b, q, B] = bars(i, 4), r = [N.E2, N.G2, N.D2, N.C2][b]; if ([0, 1, 3, 4, 6, 8, 9, 11, 12, 14].includes(q)) gtr(t, r + (q === 14 ? 1 : 0), s * (q % 4 === 0 ? 1.4 : .6), .9); bass(t, r, s * .8, .75, 800); if (q === 0 || q === 3 || q === 8 || q === 10) kick(t); if (q % 8 === 4) snare(t, 1); hat(t, q % 2 ? .5 : .9); if (B % 8 > 3) { const n = LEIT[b][q]; if (n > 0) lead(t, n - 5 + 12, s * 1.9, 1); } if (b === 3 && q > 11) tom(t, 210 - q * 7, .8); if (q === 0 && b === 0) crash(t); } },
+    queen: { bpm: 164, len: 16, st(i, t, s) { const [b, q, B] = bars(i, 8), r = [N.D2, N.D2, N.D2 + 1, N.D2 + 1, N.A1 + 1, N.C2, N.D2, N.A1][b]; if (q % 4 !== 3) gtr(t, r + (q === 10 ? 1 : 0), s * .7, 1); bass(t, r, s * .7, .8, 900); if (q % 4 === 0 || q === 6 || q === 14) kick(t); if (q % 8 === 4) snare(t, 1.1); hat(t, .8); if (q === 0) pad(t, tri(r + 24, b !== 2 && b !== 3), s * 15, 2, 2400); const n = LEIT[b % 4][q]; if (B % 16 > 7 && n > 0) { lead(t, n + 5, s * 1.8, 1.1); } else if (B % 16 <= 7 && q % 2 === 0) pluck(t, r + 36 + [0, 3, 7, 12, 7, 3, 1, 3][q >> 1], .9, { pan: q % 4 ? .5 : -.5 }); if (b === 7 && q > 7) tom(t, 240 - q * 9, .9); if (q === 0 && b % 4 === 0) crash(t, 1.1); } },
+    escape: { bpm: 172, len: 16, st(i, t, s) { const [b, q, B] = bars(i, 4), r = [N.A1, N.G1, N.F1, N.E1][b]; bass(t, r + (q % 2 ? 24 : 12), s * .7, .9, 1000); if (q % 4 === 0) kick(t); if (q % 8 === 4) { snare(t, 1); clap(t, .6); } hat(t, q % 2 ? .9 : .6); if (q % 8 === 0 || q % 8 === 3 || q % 8 === 6) gtr(t, r + 24, s * 1.4, .8); if (q === 0) pad(t, tri(r + 36, b === 0), s * 15, 1.6, 2600); const n = LEIT[b][q]; if (B % 8 > 3 && n > 0) lead(t, n + 12, s * 1.8, 1); if (q === 0 && B % 2 === 0) v(t, 880, .3, { type: 'square', vol: .035, slide: .5, r: .1, cut: 2200, rv: .3 }); if (q === 0 && b === 0) crash(t); } },
+    ending: { bpm: 118, len: 16, st(i, t, s) { const [b, q, B] = bars(i, 4), [r, m] = [[N.E2, 0], [N.B1, 0], [N.C2 + 1, 1], [N.A1, 0]][b]; if (q % 2 === 0 || q === 7 || q === 15) gtr(t, r + 12, s * (q % 4 === 0 ? 1.7 : 1.1), .95); bass(t, r + 12, s * .9, .7, 800); if (q === 0 || q === 6 || q === 8 || q === 11) kick(t); if (q % 8 === 4) { snare(t, 1.1); clap(t, .7); } hat(t, q % 2 ? .5 : .95, q === 14); if (q === 0) pad(t, tri(r + 24, m), s * 15, 1.6, 2600); const ml = [[N.E5, _, N.E5, _, N.F5 + 1, _, N.G5 + 1, _, _, _, N.F5 + 1, _, N.E5, _, N.B4, _], [N.D5 + 1, _, _, _, N.B4, _, _, _, N.F5 + 1, _, _, _, N.D5 + 1, _, _, _], [N.E5, _, N.E5, _, N.F5 + 1, _, N.G5 + 1, _, _, _, N.B5, _, N.G5 + 1, _, N.F5 + 1, _], [N.E5, _, _, _, N.C5 + 1, _, _, _, N.E5, _, N.F5 + 1, _, N.E5, _, _, _]][b][q]; if (B > 1 && ml > 0) { lead(t, ml, s * 1.9, 1.35); if (B % 16 > 9) lead(t, ml + (m ? 3 : 4), s * 1.9, .7); } if (B % 16 > 9 && q % 2) pluck(t, tri(r + 36, m)[(q >> 1) % 3] + 12, .8); if (b === 3 && q > 11) tom(t, 230 - q * 8, .9); if (q === 0 && b === 0) crash(t, 1.1); } },
   };
-
-  function schedule() {
-    if (!ctx || !cur) return;
-    const tr = TRACKS[cur], sd = 60 / tr.bpm / 4;
-    while (nextTime < ctx.currentTime + 0.12) {
-      try { tr.step(nextStep % (tr.bars * 16), nextTime, sd); } catch (e) {}
-      nextStep++; nextTime += sd;
-    }
+  TR.shaft = TR.escape;
+  function sched() { if (!ac || !cur || ac.state !== 'running') return; const tr = TR[cur], sd = 60 / tr.bpm / 4; if (next < ac.currentTime - .3) { next = ac.currentTime + .05; t0 = next - step * sd; } while (next < ac.currentTime + .13) { try { tr.st(step, next, sd, intensity); } catch (e) {} step++; next += sd; } }
+  function music(n) { if (!TR[n]) return; if (cur === n && (timer || !ac)) return; cur = n; if (!ac) return; step = 0; next = ac.currentTime + .08; t0 = next; dly.delayTime.value = 60 / TR[n].bpm * .75; duck.gain.cancelScheduledValues(ac.currentTime); duck.gain.setValueAtTime(.0001, ac.currentTime); duck.gain.linearRampToValueAtTime(1, ac.currentTime + .5); if (!timer) timer = setInterval(sched, 28); }
+  const beat = () => { if (!ac || !cur) return (performance.now() / 510) % 1; const bd = 60 / TR[cur].bpm; return (((ac.currentTime - t0) / bd) % 1 + 1) % 1; };
+  function ambience(z) { // filtered noise bed + slow swell per zone
+    if (z === ambName) return; ambName = z; if (!ac) return; if (amb) { const a = amb; a.g.gain.linearRampToValueAtTime(0, ac.currentTime + 1.4); setTimeout(() => { try { a.s.stop(); a.l.stop(); } catch (e) {} }, 1600); amb = null; }
+    const K = { surface: [420, .5, .5, .12], caves: [210, .9, .5, .07], crystal: [900, 3, .16, .1], acid: [330, 1.6, .5, .3], frost: [640, 1.1, .95, .16], mall: [120, 2.5, .6, .05], hive: [150, 1.8, .95, .5], shaft: [180, .8, .9, .3] }[z]; if (!K) return;
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = G_(0, ambBus), l = ac.createOscillator(), lg = G_(K[0] * .45, f.frequency); s.buffer = pinkB; s.loop = true; f.type = 'bandpass'; f.frequency.value = K[0]; f.Q.value = K[1]; l.frequency.value = K[3]; l.connect(lg); l.start(); s.connect(f); f.connect(g); g.connect(G_(.4, rev)); g.gain.linearRampToValueAtTime(K[2], ac.currentTime + 2); s.start(); amb = { s, g, l };
   }
-  function music(name) {
-    if (!ctx) { cur = name; return; }
-    if (cur === name && timer) return;
-    cur = name; nextStep = 0; nextTime = ctx.currentTime + 0.06;
-    musicBus.gain.cancelScheduledValues(ctx.currentTime);
-    musicBus.gain.setValueAtTime(muted ? 0 : 0.55, ctx.currentTime);
-    if (!timer) timer = setInterval(schedule, 25);
-  }
-  function stop() { cur = null; }
-  function beat() { // 0..1 phase of the current beat, for headbangs
-    if (!ctx || !cur) return 0;
-    const tr = TRACKS[cur], bd = 60 / tr.bpm;
-    return ((ctx.currentTime - (nextTime - nextStep * bd / 4)) / bd) % 1;
-  }
-
-  const S = (fn) => (...a) => { if (ctx && !muted) fn(ctx.currentTime, ...a); };
+  // ---- sound effects. x = world position for panning
+  const S = (gap, fn) => (x, k) => { if (!ac || muted || ac.state !== 'running') return; const t = ac.currentTime; if (last.has(fn) && t - last.get(fn) < gap) return; last.set(fn, t); let p = 0, a = 1; if (typeof x === 'number' && typeof cam !== 'undefined') { const d = (x - cam.x - VW / 2) / (VW * .55); p = Math.max(-.85, Math.min(.85, d)); a = Math.max(0, 1.5 - Math.max(1, Math.abs(d)) * .5); if (a <= .02) return; } fn(t, { pan: p, bus: sfxBus }, a, rnd(.93, 1.07), k); };
+  const rnd = (a, b) => a + Math.random() * (b - a);
   const sfx = {
-    shoot: S(t => tone(t, 980, 0.03, { type: 'square', vol: 0.12, slide: 0.35, bus: sfxBus })),
-    charge: S(t => tone(t, 300, 0.25, { type: 'sawtooth', vol: 0.05, slide: 3, bus: sfxBus, cut: 3000 })),
-    big: S(t => { tone(t, 420, 0.12, { type: 'sawtooth', vol: 0.2, slide: 0.2, bus: sfxBus }); noise(t, 0.1, { vol: 0.15, hp: 800, bus: sfxBus }); }),
-    jump: S(t => tone(t, 240, 0.05, { type: 'square', vol: 0.07, slide: 2.2, bus: sfxBus })),
-    jump2: S(t => tone(t, 380, 0.06, { type: 'square', vol: 0.07, slide: 2.4, bus: sfxBus })),
-    hit: S(t => tone(t, 300, 0.03, { type: 'square', vol: 0.1, slide: 0.5, bus: sfxBus })),
-    kill: S(t => { noise(t, 0.12, { vol: 0.25, lp: 2500, bus: sfxBus, r: 0.15 }); tone(t, 200, 0.08, { type: 'triangle', vol: 0.15, slide: 0.3, bus: sfxBus }); }),
-    hurt: S(t => { tone(t, 160, 0.15, { type: 'sawtooth', vol: 0.18, slide: 0.5, bus: sfxBus }); }),
-    pickup: S(t => [0, 4, 7, 12].forEach((iv, k) => tone(t + k * 0.06, mtof(76 + iv), 0.05, { type: 'square', vol: 0.09, bus: sfxBus }))),
-    item: S(t => [0, 4, 7, 12, 16, 19, 24].forEach((iv, k) => tone(t + k * 0.08, mtof(64 + iv), 0.1, { type: 'square', vol: 0.09, bus: sfxBus, send: 0 }))),
-    brk: S(t => { noise(t, 0.15, { vol: 0.3, lp: 4000, bus: sfxBus, r: 0.2 }); tone(t, 1400, 0.05, { type: 'triangle', vol: 0.1, slide: 0.4, bus: sfxBus }); }),
-    boom: S(t => { noise(t, 0.6, { vol: 0.5, lp: 600, bus: sfxBus, r: 0.8 }); tone(t, 90, 0.4, { type: 'sine', vol: 0.5, slide: 0.3, bus: sfxBus, r: 0.5 }); }),
-    door: S(t => { tone(t, 90, 0.5, { type: 'sawtooth', vol: 0.2, slide: 2, bus: sfxBus, cut: 600 }); noise(t, 0.5, { vol: 0.12, lp: 900, bus: sfxBus }); }),
-    blip: S(t => tone(t, 1500, 0.015, { type: 'square', vol: 0.03, bus: sfxBus })),
-    alarm: S(t => { tone(t, 700, 0.18, { type: 'square', vol: 0.08, bus: sfxBus }); tone(t + 0.22, 520, 0.18, { type: 'square', vol: 0.08, bus: sfxBus }); }),
-    splash: S(t => noise(t, 0.12, { vol: 0.12, lp: 1500, bus: sfxBus, r: 0.1 })),
+    shoot: S(.03, (t, o, a, r) => { v(t, 1350 * r, .025, { ...o, type: 'square', vol: .1, slide: .22, st: .09, r: .05, cut: 5200 }); v(t, 420 * r, .02, { ...o, vol: .16, slide: .3, r: .05 }); nz(t, .008, { ...o, vol: .09, hp: 3400, r: .03 }); }),
+    big: S(.05, (t, o, a, r) => { v(t, 760, .1, { ...o, type: 'sawtooth', uni: 14, vol: .13, slide: .12, st: .34, r: .24, cut: 6000, cut2: 500, rv: .25 }); v(t, 130, .1, { ...o, vol: .5, slide: .35, r: .2 }); nz(t, .06, { ...o, vol: .24, lp: 6000, lp2: 700, r: .22, rv: .2 }); }),
+    charge: S(.2, (t, o) => { [0, 7, 12, 19].forEach((n, i) => v(t + i * .035, mt(76 + n), .05, { ...o, vol: .07, r: .22, rv: .5 })); }),
+    jump: S(.04, (t, o, a, r) => { v(t, 250 * r, .05, { ...o, type: 'triangle', vol: .17, slide: 2.1, st: .11, r: .06 }); nz(t, .02, { ...o, vol: .05, bp: 1500, r: .06 }); }),
+    jump2: S(.04, (t, o, a, r) => { v(t, 390 * r, .06, { ...o, type: 'triangle', vol: .15, slide: 2.5, st: .14, r: .08, rv: .12 }); nz(t, .06, { ...o, vol: .1, bp: 900, bp2: 3600, r: .12 }); }),
+    dash: S(.05, (t, o) => { nz(t, .1, { ...o, vol: .3, bp: 500, bp2: 4200, q: 1.4, r: .16, rv: .15 }); v(t, 160, .08, { ...o, type: 'sawtooth', vol: .14, slide: 3.2, st: .16, r: .1, cut: 1800 }); }),
+    step: S(.1, (t, o, a, r, k) => nz(t, .006, { ...o, vol: .035, bp: (k || 700) * r, q: 1.6, r: .035 })), land: S(.06, (t, o, a, r, k = 1) => { v(t, 120 * r, .02, { ...o, vol: .2 * k, slide: .5, r: .07 }); nz(t, .012, { ...o, vol: .09 * k, lp: 1100, r: .06 }); }),
+    hit: S(.02, (t, o, a, r) => { nz(t, .012, { ...o, vol: .2 * a, bp: 2300 * r, q: .9, r: .045 }); v(t, 330 * r, .02, { ...o, type: 'square', vol: .08 * a, slide: .45, r: .05, cut: 2600 }); }), bossHit: S(.03, (t, o, a, r) => { v(t, 180 * r, .03, { ...o, type: 'square', vol: .12, slide: .5, r: .07, cut: 1800 }); nz(t, .016, { ...o, vol: .2, bp: 1300 * r, r: .06 }); }),
+    tink: S(.03, (t, o, a, r) => { v(t, 2900 * r, .01, { ...o, vol: .1 * a, r: .16, rv: .3 }); v(t, 4300 * r, .01, { ...o, vol: .06 * a, r: .1 }); }),
+    kill: S(.03, (t, o, a, r) => { nz(t, .05, { ...o, vol: .36 * a, lp: 4200, lp2: 300, r: .24, rv: .16 }); v(t, 240 * r, .05, { ...o, type: 'triangle', vol: .3 * a, slide: .2, r: .16 }); v(t, 900 * r, .03, { ...o, type: 'square', vol: .05 * a, slide: .3, r: .1 }); }),
+    hurt: S(.1, (t, o) => { v(t, 300, .1, { ...o, type: 'sawtooth', vol: .2, slide: .32, r: .14, cut: 2200 }); nz(t, .05, { ...o, vol: .2, bp: 900, r: .1 }); }),
+    pickup: S(.03, (t, o, a, r) => { v(t, mt(88), .02, { ...o, vol: .08, r: .07 }); v(t + .045, mt(95), .02, { ...o, vol: .08, r: .1, rv: .2 }); }), coin: S(.035, (t, o, a, r, k = 0) => { v(t, mt(84 + (k % 8) * 2), .012, { ...o, vol: .075, r: .09, rv: .16 }); v(t, mt(96 + (k % 8) * 2), .008, { ...o, vol: .035, r: .06 }); }), heal: S(.05, (t, o) => { [72, 76, 79].forEach((m, i) => v(t + i * .04, mt(m), .04, { ...o, vol: .09, r: .16, rv: .3 })); }),
+    item: S(.2, (t, o) => { [0, 4, 7, 12, 16, 19, 24].forEach((n, i) => { v(t + i * .075, mt(64 + n), .08, { ...o, type: 'triangle', vol: .15, r: .22, rv: .35 }); v(t + i * .075, mt(76 + n), .05, { ...o, vol: .05, r: .2 }); }); [64, 68, 71, 76].forEach(m => v(t + .56, mt(m), .5, { ...o, type: 'sawtooth', vol: .035, uni: 9, r: .7, cut: 2600, rv: .5 })); }),
+    brk: S(.03, (t, o, a, r) => { nz(t, .08, { ...o, vol: .34, hp: 1200, r: .3, rv: .3 }); for (let i = 0; i < 5; i++) v(t + i * .022, rnd(1500, 4200), .008, { ...o, vol: .07, r: .14, rv: .3, pan: rnd(-.5, .5) }); v(t, 150, .05, { ...o, vol: .3, slide: .4, r: .14 }); }), ice: S(.03, (t, o, a, r) => { nz(t, .03, { ...o, vol: .14 * a, hp: 4200, r: .14, rv: .3 }); for (let i = 0; i < 4; i++) v(t + i * .018, rnd(2400, 5200), .006, { ...o, vol: .05 * a, r: .1, rv: .3 }); }), crackle: S(.1, (t, o, a) => { for (let i = 0; i < 4; i++) nz(t + i * .05, .006, { ...o, vol: .1 * a, hp: 2600, r: .03 }); }),
+    boom: S(.08, (t, o) => { nz(t, .3, { ...o, vol: .7, lp: 1700, lp2: 110, r: .9, rv: .35 }); v(t, 105, .2, { ...o, vol: .85, slide: .28, r: .6 }); nz(t, .02, { ...o, vol: .3, hp: 2500, r: .06 }); }), thud: S(.05, (t, o, a) => { v(t, 115, .04, { ...o, vol: .6 * a, slide: .4, r: .2 }); nz(t, .03, { ...o, vol: .24 * a, lp: 900, r: .12, rv: .12 }); }), rumble: S(.1, (t, o, a) => nz(t, .16, { ...o, vol: .3 * a, lp: 240, r: .16, pink: 1 })),
+    door: S(.2, (t, o) => { v(t, 70, .4, { ...o, type: 'sawtooth', vol: .22, slide: 1.8, r: .2, cut: 700, rv: .3 }); nz(t, .4, { ...o, vol: .16, lp: 1100, r: .2, rv: .2 }); v(t + .5, 90, .04, { ...o, vol: .5, slide: .5, r: .2 }); }), roar: S(.3, (t, o) => { for (const f of [62, 93, 131]) v(t, f, .7, { ...o, type: 'sawtooth', uni: 34, vol: .15, a: .06, slide: .52, r: .5, cut: 500, cut2: 1900, q: 3, rv: .4, vib: 90 }); nz(t, .6, { ...o, vol: .3, bp: 420, bp2: 900, q: 1.1, r: .5, rv: .3 }); }),
+    swoop: S(.06, (t, o, a, r) => v(t, 820 * r, .14, { ...o, type: 'triangle', vol: .1 * a, slide: .35, r: .1 })), boing: S(.06, (t, o, a, r) => v(t, 190 * r, .09, { ...o, vol: .2 * a, slide: 2.2, r: .08 })), bounce: S(.06, (t, o) => { v(t, 220, .12, { ...o, vol: .3, slide: 3.4, st: .2, r: .12, rv: .2 }); v(t, 660, .06, { ...o, type: 'triangle', vol: .1, slide: 2, r: .1, rv: .3 }); }), spit: S(.05, (t, o, a, r) => { v(t, 520 * r, .05, { ...o, type: 'sawtooth', vol: .11 * a, slide: .4, r: .08, cut: 1700 }); nz(t, .02, { ...o, vol: .1 * a, bp: 900, r: .07 }); }), laser: S(.05, (t, o, a) => { v(t, 2200, .08, { ...o, type: 'sawtooth', vol: .1 * a, slide: .12, r: .09, cut: 6000, rv: .15 }); }), beam: S(.1, (t, o) => { v(t, 96, .55, { ...o, type: 'sawtooth', uni: 22, vol: .19, r: .25, cut: 2600, cut2: 900, q: 3, rv: .2 }); nz(t, .5, { ...o, vol: .13, bp: 2600, q: 2, r: .2 }); }), lock: S(.12, (t, o, a) => { v(t, 1180, .03, { ...o, type: 'square', vol: .05 * a, r: .02, cut: 4000 }); v(t + .08, 1180, .03, { ...o, type: 'square', vol: .05 * a, r: .02, cut: 4000 }); }), zap: S(.05, (t, o, a) => { for (let i = 0; i < 4; i++) v(t + i * .014, rnd(900, 2800), .006, { ...o, type: 'square', vol: .06 * a, slide: rnd(.4, 2), r: .02 }); nz(t, .05, { ...o, vol: .12 * a, hp: 3600, r: .05 }); }), rush: S(.1, (t, o, a) => nz(t, .3, { ...o, vol: .24 * a, bp: 260, bp2: 1100, r: .2 })), snort: S(.1, (t, o, a) => { nz(t, .06, { ...o, vol: .16 * a, bp: 420, r: .08 }); nz(t + .13, .07, { ...o, vol: .2 * a, bp: 360, r: .1 }); }), siren: S(.3, (t, o) => { for (let i = 0; i < 3; i++) { v(t + i * .3, 640, .12, { ...o, type: 'square', vol: .06, slide: 1.5, r: .04, cut: 2600, rv: .3 }); v(t + i * .3 + .15, 960, .12, { ...o, type: 'square', vol: .06, slide: .66, r: .04, cut: 2600, rv: .3 }); } }), tick: S(.05, (t, o, a, r) => v(t, 720 * r, .012, { ...o, type: 'triangle', vol: .1, r: .05 })),
+    splash: S(.08, (t, o) => { nz(t, .08, { ...o, vol: .24, bp: 1500, bp2: 400, r: .22, rv: .2 }); v(t, 260, .05, { ...o, vol: .14, slide: 2.2, r: .1 }); }), swim: S(.08, (t, o) => { nz(t, .05, { ...o, vol: .12, bp: 700, r: .12 }); v(t, 300, .03, { ...o, vol: .1, slide: 1.7, r: .07 }); }), sizzle: S(.12, (t, o) => nz(t, .07, { ...o, vol: .1, hp: 4800, r: .08 })), alarm: S(.4, (t, o) => { v(t, 620, .2, { ...o, type: 'square', vol: .07, r: .04, cut: 2400, rv: .3 }); v(t + .25, 466, .22, { ...o, type: 'square', vol: .07, r: .04, cut: 2400, rv: .3 }); }), blip: S(.028, (t, o, a, r, k) => v(t, k || 520, .012, { ...o, type: 'triangle', vol: .055, r: .018 })), ui: S(.03, (t, o) => { v(t, mt(81), .015, { ...o, type: 'triangle', vol: .1, r: .05 }); v(t + .03, mt(88), .015, { ...o, type: 'triangle', vol: .07, r: .07 }); }), save: S(.3, (t, o) => { [67, 71, 74, 79].forEach((m, i) => v(t + i * .06, mt(m), .05, { ...o, type: 'triangle', vol: .1, r: .3, rv: .4 })); nz(t, .03, { ...o, vol: .1, bp: 2000, r: .05 }); }), warp: S(.3, (t, o) => { v(t, 180, .5, { ...o, type: 'sawtooth', uni: 18, vol: .09, slide: 5, r: .3, cut: 3200, rv: .5 }); nz(t, .5, { ...o, vol: .15, bp: 400, bp2: 5000, r: .3, rv: .4 }); }), nope: S(.1, (t, o) => { v(t, 170, .06, { ...o, type: 'square', vol: .09, r: .04, cut: 900 }); v(t + .09, 135, .09, { ...o, type: 'square', vol: .09, r: .05, cut: 900 }); }),
   };
-  function setMuted(m) { muted = m; if (musicBus) musicBus.gain.value = m ? 0 : 0.55; }
-  document.addEventListener('visibilitychange', () => { if (ctx && !document.hidden) ctx.resume(); });
-  return { unlock, music, stop, sfx, beat, setMuted, get muted() { return muted; }, get ready() { return !!ctx; } };
+  function setMuted(m) { muted = m; if (out) out.gain.value = m ? 0 : .92; }
+  document.addEventListener('visibilitychange', () => { if (!ac) return; if (document.hidden) ac.suspend(); else ac.resume(); });
+  return { unlock, music, stop: () => { cur = null; }, beat, sfx, setMuted, ambience, get muted() { return muted; }, get cur() { return cur; }, get ac() { return ac; }, TR, mt };
 })();

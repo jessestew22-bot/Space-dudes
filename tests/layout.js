@@ -1,33 +1,12 @@
-// Dialogue/banner must never cover the touch controls: node tests/layout.js (serve repo on :8765 first)
-const path = require('path');
-const { chromium } = require(path.join(require('child_process').execSync('npm root -g').toString().trim(), 'playwright'));
-const S = path.resolve(__dirname, '../.shots/');
-(async () => {
-  const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome' });
-  const errs = []; let fails = 0;
-  for (const [tag, vp] of [['iphone-land', { width: 844, height: 390 }], ['iphone-port', { width: 390, height: 844 }], ['se-land', { width: 667, height: 375 }], ['se-port', { width: 375, height: 667 }]]) {
-    const c = await b.newContext({ viewport: vp, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-    const p = await c.newPage(); p.on('pageerror', e => errs.push(String(e)));
-    await p.goto('http://localhost:8765/#jesse'); await p.waitForTimeout(500);
-    for (const [kind, code] of [
-      ['dialog', `say(SCRIPT.eli('jesse'))`],
-      ['longest', `say([['jesse', 'And it\\'s Tuesday, and you came anyway. Checkmate. My AI says the crew left early. Rude.']])`],
-      ['banner', `banner(...SCRIPT.eliGift)`],
-    ]) {
-      await p.evaluate(code); await p.waitForTimeout(kind === 'longest' ? 2200 : 900);
-      const r = await p.evaluate(kind => {
-        const box = (kind === 'banner' ? $('banner') : $('dialog')).getBoundingClientRect();
-        const hit = ['pad', 'btnA', 'btnB'].filter(id => { const q = $(id).getBoundingClientRect(); return box.left < q.right && box.right > q.left && box.top < q.bottom && box.bottom > q.top; });
-        const st = $('stage').getBoundingClientRect();
-        return { hit, inStage: box.top >= st.top - 1 && box.bottom <= st.bottom + 1 && box.left >= -1 && box.right <= innerWidth + 1 };
-      }, kind);
-      const ok = r.hit.length === 0 && r.inStage;
-      if (!ok) fails++;
-      console.log(`${ok ? 'PASS' : 'FAIL'} ${tag} ${kind}`, JSON.stringify(r));
-      await p.screenshot({ path: `${S}/ui-${tag}-${kind}.png` });
-      await p.evaluate(() => { while (state === 'dialog' || state === 'banner') advance(); });
-    }
-    await c.close();
-  }
-  console.log('fails', fails, 'errors', errs); await b.close();
-})();
+// Dialogue, cards and buttons must never cover each other: node tests/layout.js
+const { open } = require('./lib.js');
+(async () => { let fails = 0; const one = async (tag, vp) => { const t = await open(vp, '', 1);
+    await t.ev(() => { G = freshG('jesse'); beginPlay(false); skip(); G.ab = { dj: 1, charge: 1, dash: 1 }; G.crew = { richie: 1 }; G.order = ['richie']; G.shiny = 120; syncButtons(); for (const z in ZP) G.seen['z_' + z] = 1; run(20); clean(); });
+    for (const [kind, id, code] of [['dialog', 'dialog', () => say(SCRIPT.eli('jesse'))], ['longest', 'dialog', () => { const all = [...SCRIPT.intro('jesse', 'ian'), ...SCRIPT.rp('jesse'), ...SCRIPT.richie('ian'), ...SCRIPT.seth('ian'), ...SCRIPT.critical]; say([['bigt', all.map(l => l[1]).sort((a, b) => b.length - a.length)[0], 'yell']]); }], ['banner', 'banner', () => banner(...SCRIPT.eliGift)], ['mission', 'banner', () => banner(...SCRIPT.mission('jesse', 'ian'))]]) {
+      await t.ev(code); await t.ev(() => { for (let i = 0; i < 170; i++) tick(); if (dialog) { $('dtext').textContent = dialog.text; } }); await t.p.waitForTimeout(400);
+      const r = await t.ev(id => { const R0 = e => $(e).getBoundingClientRect(), b = R0(id), hit = ['pad', 'btnA', 'btnB', 'btnC'].filter(i => { const q = R0(i); return b.left < q.right && b.right > q.left && b.top < q.bottom && b.bottom > q.top; }), s = R0('stage'); const g = $('dghost').getBoundingClientRect(); return { hit, inStage: b.top >= s.top - 1 && b.bottom <= s.bottom + 1 && b.left >= -1 && b.right <= innerWidth + 1, clip: id === 'dialog' && g.bottom > b.bottom - 2 }; }, id);
+      const ok = !r.hit.length && r.inStage && !r.clip; if (!ok) fails++; console.log(ok ? 'PASS' : 'FAIL', tag, kind, ok ? '' : JSON.stringify(r)); if (kind !== 'mission') await t.S(`ui-${tag}-${kind}`); await t.ev(() => skip()); }
+    const btn = await t.ev(() => { const q = ['pad', 'btnA', 'btnB', 'btnC'].map(i => $(i).getBoundingClientRect()); let bad = 0; q.forEach((a, i) => { if (a.left < 0 || a.right > innerWidth || a.top < 0 || a.bottom > innerHeight) bad++; q.forEach((b, j) => { if (j > i && Math.hypot(a.left + a.width / 2 - b.left - b.width / 2, a.top + a.height / 2 - b.top - b.height / 2) < (a.width + b.width) / 2 - 1) bad++; }); }); return bad; }); if (btn) fails++; console.log(btn ? 'FAIL' : 'PASS', tag, 'buttons on screen and apart');
+    for (const [n, f] of [['pause', () => openPause()], ['map', () => { closePause(); for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (x < 160) explored[y * MW + x] = 1; for (const b of boxes) G.boxes[b.id] = 1; nearBox = boxes[0]; openMap(); }], ['shop', () => { closeMap(); openShop(); }]]) { await t.ev(f); const o = await t.ev(n => { const s = $('scr-' + n), bs = [...s.querySelectorAll('button')].filter(b => !b.hidden); const r = bs.map(b => b.getBoundingClientRect()); return { off: s.scrollHeight <= s.clientHeight + 1 ? r.filter(q => q.top < 0 || q.bottom > innerHeight + 1).length : 0, scroll: s.scrollHeight - s.clientHeight }; }, n); const ok = !o.off && (n === 'shop' || o.scroll <= 1); if (!ok) fails++; console.log(ok ? 'PASS' : 'FAIL', tag, n, JSON.stringify(o)); await t.S(`ui-${tag}-${n}`); }
+    if (t.errs.length) { fails++; console.log('ERR', tag, t.errs); } await t.b.close(); };
+  const V = { land: { width: 844, height: 390 }, port: { width: 390, height: 844 }, seland: { width: 667, height: 375 }, seport: { width: 375, height: 667 } }; const pick = process.argv[2] ? [process.argv[2]] : Object.keys(V); await Promise.all(pick.map(k => one(k, V[k]))); console.log('fails', fails); process.exitCode = fails ? 1 : 0; })();
